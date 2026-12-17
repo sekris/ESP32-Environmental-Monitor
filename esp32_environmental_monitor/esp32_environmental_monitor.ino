@@ -1,0 +1,295 @@
+
+#include <Wire.h>
+#include <Adafruit_AHTX0.h>
+#include <Adafruit_BMP280.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+#include <SPI.h>
+#include <SD.h>
+
+// --------------------
+// Pin configuration
+// --------------------
+
+#define SDA_PIN 21
+#define SCL_PIN 22
+
+// --------------------
+// OLED configuration
+// --------------------
+
+#define SCREEN_WIDTH 128
+#define SCREEN_HEIGHT 64
+#define OLED_RESET -1
+#define OLED_ADDRESS 0x3C
+
+// --------------------
+// SD configuration
+// --------------------
+
+#define SD_CS 13
+
+
+Adafruit_SSD1306 display(
+  SCREEN_WIDTH,
+  SCREEN_HEIGHT,
+  &Wire,
+  OLED_RESET
+);
+
+// --------------------
+// Sensor objects
+// --------------------
+
+Adafruit_AHTX0 aht;
+Adafruit_BMP280 bmp;
+
+// --------------------
+// Variables
+// --------------------
+
+float temperature = 0;
+float humidity = 0;
+float pressure = 0;
+
+unsigned long previousMillis = 0;
+const unsigned long interval = 2000;
+
+const unsigned long LOG_INTERVAL = 2000;
+unsigned long lastLogTime = 0;
+const char* LOG_FILE = "/environment_log.csv";
+
+// --------------------
+// Setup
+// --------------------
+
+void setup() {
+  Serial.begin(115200);
+
+  Wire.begin(SDA_PIN, SCL_PIN);
+  SPI.begin(18, 19, 23, SD_CS);
+
+  Serial.println("Initializing sensors...");
+
+  // Initialize OLED
+  if (!display.begin(
+      SSD1306_SWITCHCAPVCC,
+      OLED_ADDRESS)) {
+
+    Serial.println("OLED initialization failed!");
+    while (1);
+  }
+
+  display.clearDisplay();
+  display.setTextColor(SSD1306_WHITE);
+  display.setTextSize(1);
+  display.setCursor(0, 0);
+  display.println("Initializing...");
+  display.display();
+
+  // Initialize AHT20
+  if (!aht.begin()) {
+    Serial.println("AHT20 not found!");
+    showError("AHT20 ERROR");
+    while (1);
+  }
+
+  Serial.println("AHT20 detected!");
+
+  // Initialize BMP280
+  if (!bmp.begin(0x77)) {
+    if (!bmp.begin(0x76)) {
+      Serial.println("BMP280 not found!");
+      showError("BMP280 ERROR");
+      while (1);
+    }
+  }
+
+  // Initialize MicroSD
+  if (!SD.begin(SD_CS, SPI)) {
+      Serial.println("SD card initialization failed!");
+  } else {
+      Serial.println("SD card initialized!");
+
+      // Create CSV header if file does not exist
+      if (!SD.exists(LOG_FILE)) {
+
+        File file = SD.open(LOG_FILE, FILE_WRITE);
+
+        if (!file) {
+          Serial.println("Cannot create CSV file!");
+        } else {
+          file.println("Timestamp_ms,Temperature_C,Humidity_%,Pressure_hPa");
+          file.close();
+
+          Serial.println("CSV file created!");
+        }
+
+        file.println("Timestamp_ms,Temperature_C,Humidity_%,Pressure_hPa");
+
+        file.close();
+
+        Serial.println("CSV file created!");
+      }
+  }
+
+  Serial.println("BMP280 detected!");
+
+  Serial.println("All devices initialized!");
+  delay(1000);
+}
+
+// --------------------
+// Main loop
+// --------------------
+
+void loop() {
+
+  unsigned long currentMillis = millis();
+
+  if (currentMillis - previousMillis >= interval) {
+
+    previousMillis = currentMillis;
+
+    readSensors();
+    updateDisplay();
+    printSerial();
+    logData();
+  }
+}
+
+// --------------------
+// Read sensors
+// --------------------
+
+void readSensors() {
+
+  sensors_event_t humidityEvent;
+  sensors_event_t temperatureEvent;
+
+  aht.getEvent(&humidityEvent, &temperatureEvent);
+
+  temperature = temperatureEvent.temperature;
+  humidity = humidityEvent.relative_humidity;
+
+  pressure = bmp.readPressure() / 100.0F;
+}
+
+// --------------------
+// Update OLED
+// --------------------
+
+void updateDisplay() {
+
+  display.clearDisplay();
+
+  display.setTextSize(1);
+  display.setCursor(0, 0);
+  display.println("ENVIRONMENT MONITOR");
+
+  display.drawLine(0, 11, 127, 11, SSD1306_WHITE);
+
+  // Temperature
+  display.setCursor(0, 17);
+  display.print("Temperature:");
+
+  display.setCursor(80, 17);
+  display.print(temperature, 1);
+  display.print(" C");
+
+  // Humidity
+  display.setCursor(0, 32);
+  display.print("Humidity:");
+
+  display.setCursor(80, 32);
+  display.print(humidity, 1);
+  display.print(" %");
+
+  // Pressure
+  display.setCursor(0, 47);
+  display.print("Pressure:");
+
+  display.setCursor(80, 47);
+  display.print(pressure, 1);
+  display.print(" hPa");
+
+  display.display();
+}
+
+// --------------------
+// Serial output
+// --------------------
+
+void printSerial() {
+
+  Serial.println("----------------------");
+
+  Serial.print("Temperature: ");
+  Serial.print(temperature);
+  Serial.println(" C");
+
+  Serial.print("Humidity: ");
+  Serial.print(humidity);
+  Serial.println(" %");
+
+  Serial.print("Pressure: ");
+  Serial.print(pressure);
+  Serial.println(" hPa");
+}
+
+// --------------------
+// SD logging
+// --------------------
+
+void logData() {
+
+  unsigned long currentTime = millis();
+
+  // Check logging interval
+  if (currentTime - lastLogTime < LOG_INTERVAL) {
+    return;
+  }
+
+  lastLogTime = currentTime;
+
+  File file = SD.open(LOG_FILE, FILE_APPEND);
+
+  if (!file) {
+    Serial.println("Failed to open log file!");
+    return;
+  }
+
+  // Write timestamp
+  file.print(currentTime);
+  file.print(",");
+
+  // Write temperature
+  file.print(temperature, 2);
+  file.print(",");
+
+  // Write humidity
+  file.print(humidity, 2);
+  file.print(",");
+
+  // Write atmospheric pressure
+  file.println(pressure, 2);
+
+  file.close();
+
+  Serial.println("Data logged successfully!");
+}
+
+
+// --------------------
+// Error display
+// --------------------
+
+void showError(const char* message) {
+
+  display.clearDisplay();
+  display.setTextSize(1);
+  display.setCursor(0, 20);
+  display.println(message);
+  display.display();
+}
+
