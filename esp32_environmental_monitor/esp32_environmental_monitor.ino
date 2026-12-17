@@ -9,6 +9,9 @@
 #include <WiFi.h>
 #include <WebServer.h>
 
+#include "wifi_credentials.h"
+#include "dashboard.h"
+
 // --------------------
 // Pin configuration
 // --------------------
@@ -62,8 +65,8 @@ unsigned long lastLogTime = 0;
 const char* LOG_FILE = "/environment_log.csv";
 
 // Wi-Fi configuration
-const char* WIFI_SSID = "example_ssid";
-const char* WIFI_PASSWORD = "example_password";
+const char* WIFI_SSID = SSID;
+const char* WIFI_PASSWORD = PASSWORD;
 
 // Web server
 WebServer server(80);
@@ -135,11 +138,6 @@ void setup() {
           Serial.println("CSV file created!");
         }
 
-        file.println("Timestamp_ms,Temperature_C,Humidity_%,Pressure_hPa");
-
-        file.close();
-
-        Serial.println("CSV file created!");
       }
   }
 
@@ -310,162 +308,6 @@ void showError(const char* message) {
 // Web dashboard
 // --------------------
 
-const char INDEX_HTML[] PROGMEM = R"rawliteral(
-<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-
-  <title>ESP32 Environmental Monitor</title>
-
-  <style>
-    body {
-      background: #101827;
-      color: white;
-      font-family: Arial, sans-serif;
-      margin: 0;
-      padding: 30px;
-    }
-
-    h1 {
-      text-align: center;
-      margin-bottom: 10px;
-    }
-
-    .status {
-      text-align: center;
-      color: #22c55e;
-      margin-bottom: 35px;
-    }
-
-    .dashboard {
-      max-width: 900px;
-      margin: auto;
-      display: grid;
-      grid-template-columns: repeat(
-        auto-fit, minmax(220px, 1fr)
-      );
-      gap: 20px;
-    }
-
-    .card {
-      background: #1e293b;
-      padding: 25px;
-      border-radius: 12px;
-      text-align: center;
-    }
-
-    .label {
-      color: #94a3b8;
-      font-size: 16px;
-    }
-
-    .value {
-      font-size: 38px;
-      font-weight: bold;
-      margin: 20px 0;
-    }
-
-    .unit {
-      font-size: 16px;
-      color: #94a3b8;
-    }
-
-    .footer {
-      text-align: center;
-      color: #64748b;
-      margin-top: 35px;
-    }
-  </style>
-</head>
-
-<body>
-
-  <h1>Environmental Monitor</h1>
-
-  <div class="status">
-    ESP32 Connected
-  </div>
-
-  <div class="dashboard">
-
-    <div class="card">
-      <div class="label">Temperature</div>
-      <div class="value">
-        <span id="temperature">--</span>
-        <span class="unit">°C</span>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="label">Humidity</div>
-      <div class="value">
-        <span id="humidity">--</span>
-        <span class="unit">%</span>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="label">Atmospheric Pressure</div>
-      <div class="value">
-        <span id="pressure">--</span>
-        <span class="unit">hPa</span>
-      </div>
-    </div>
-
-  </div>
-
-  <div class="footer">
-    Last update: <span id="lastUpdate">Waiting...</span>
-  </div>
-
-  <script>
-
-    async function updateData() {
-
-      try {
-
-        const response = await fetch('/data');
-
-        if (!response.ok) {
-          throw new Error("HTTP error");
-        }
-
-        const data = await response.json();
-
-        document.getElementById("temperature").textContent =
-          Number(data.temperature).toFixed(2);
-
-        document.getElementById("humidity").textContent =
-          Number(data.humidity).toFixed(2);
-
-        document.getElementById("pressure").textContent =
-          Number(data.pressure).toFixed(2);
-
-        document.getElementById("lastUpdate").textContent =
-          new Date().toLocaleTimeString();
-
-      } catch (error) {
-
-        document.getElementById("lastUpdate").textContent =
-          "Connection lost";
-
-      }
-
-    }
-
-    updateData();
-
-    setInterval(updateData, 2000);
-
-  </script>
-
-</body>
-</html>
-)rawliteral";
-
-
 void handleRoot() {
 
   server.send(
@@ -496,16 +338,35 @@ void handleData() {
 }
 
 
+void handleHistory() {
+
+  File file = SD.open(LOG_FILE, FILE_READ);
+
+  if (!file) {
+    server.send(500, "text/plain", "Cannot open CSV file");
+    return;
+  }
+
+  server.sendHeader("Content-Disposition",
+                    "inline; filename=environment_log.csv");
+
+  server.streamFile(file, "text/csv");
+
+  file.close();
+}
+
+
 void setupWebServer() {
 
   server.on("/", HTTP_GET, handleRoot);
-
   server.on("/data", HTTP_GET, handleData);
+
+  // Historical CSV data
+  server.on("/history", HTTP_GET, handleHistory);
 
   server.begin();
 
   Serial.println("HTTP server started!");
-
 }
 
 
