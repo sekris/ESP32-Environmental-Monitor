@@ -4,6 +4,8 @@ An environmental monitoring station built around the **ESP32-WROOM-32D**, featur
 
 The project uses an AHT20 and BMP280 sensor combination to collect environmental measurements, displays the readings on a 0.96-inch OLED, and stores measurements in CSV format on a MicroSD card.
 
+![PCB 3D](example_img.jpg)
+
 ## Features
 
 - Temperature measurement using AHT20.
