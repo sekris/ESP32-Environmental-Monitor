@@ -6,6 +6,8 @@
 #include <Adafruit_SSD1306.h>
 #include <SPI.h>
 #include <SD.h>
+#include <WiFi.h>
+#include <WebServer.h>
 
 // --------------------
 // Pin configuration
@@ -59,6 +61,13 @@ const unsigned long LOG_INTERVAL = 2000;
 unsigned long lastLogTime = 0;
 const char* LOG_FILE = "/environment_log.csv";
 
+// Wi-Fi configuration
+const char* WIFI_SSID = "example_ssid";
+const char* WIFI_PASSWORD = "example_password";
+
+// Web server
+WebServer server(80);
+
 // --------------------
 // Setup
 // --------------------
@@ -104,6 +113,7 @@ void setup() {
       while (1);
     }
   }
+  Serial.println("BMP280 detected!");
 
   // Initialize MicroSD
   if (!SD.begin(SD_CS, SPI)) {
@@ -133,7 +143,7 @@ void setup() {
       }
   }
 
-  Serial.println("BMP280 detected!");
+  connectWiFi();
 
   Serial.println("All devices initialized!");
   delay(1000);
@@ -144,6 +154,9 @@ void setup() {
 // --------------------
 
 void loop() {
+
+  // Handle incoming browser requests
+  server.handleClient();
 
   unsigned long currentMillis = millis();
 
@@ -291,5 +304,242 @@ void showError(const char* message) {
   display.setCursor(0, 20);
   display.println(message);
   display.display();
+}
+
+// --------------------
+// Web dashboard
+// --------------------
+
+const char INDEX_HTML[] PROGMEM = R"rawliteral(
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  <title>ESP32 Environmental Monitor</title>
+
+  <style>
+    body {
+      background: #101827;
+      color: white;
+      font-family: Arial, sans-serif;
+      margin: 0;
+      padding: 30px;
+    }
+
+    h1 {
+      text-align: center;
+      margin-bottom: 10px;
+    }
+
+    .status {
+      text-align: center;
+      color: #22c55e;
+      margin-bottom: 35px;
+    }
+
+    .dashboard {
+      max-width: 900px;
+      margin: auto;
+      display: grid;
+      grid-template-columns: repeat(
+        auto-fit, minmax(220px, 1fr)
+      );
+      gap: 20px;
+    }
+
+    .card {
+      background: #1e293b;
+      padding: 25px;
+      border-radius: 12px;
+      text-align: center;
+    }
+
+    .label {
+      color: #94a3b8;
+      font-size: 16px;
+    }
+
+    .value {
+      font-size: 38px;
+      font-weight: bold;
+      margin: 20px 0;
+    }
+
+    .unit {
+      font-size: 16px;
+      color: #94a3b8;
+    }
+
+    .footer {
+      text-align: center;
+      color: #64748b;
+      margin-top: 35px;
+    }
+  </style>
+</head>
+
+<body>
+
+  <h1>Environmental Monitor</h1>
+
+  <div class="status">
+    ESP32 Connected
+  </div>
+
+  <div class="dashboard">
+
+    <div class="card">
+      <div class="label">Temperature</div>
+      <div class="value">
+        <span id="temperature">--</span>
+        <span class="unit">°C</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="label">Humidity</div>
+      <div class="value">
+        <span id="humidity">--</span>
+        <span class="unit">%</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="label">Atmospheric Pressure</div>
+      <div class="value">
+        <span id="pressure">--</span>
+        <span class="unit">hPa</span>
+      </div>
+    </div>
+
+  </div>
+
+  <div class="footer">
+    Last update: <span id="lastUpdate">Waiting...</span>
+  </div>
+
+  <script>
+
+    async function updateData() {
+
+      try {
+
+        const response = await fetch('/data');
+
+        if (!response.ok) {
+          throw new Error("HTTP error");
+        }
+
+        const data = await response.json();
+
+        document.getElementById("temperature").textContent =
+          Number(data.temperature).toFixed(2);
+
+        document.getElementById("humidity").textContent =
+          Number(data.humidity).toFixed(2);
+
+        document.getElementById("pressure").textContent =
+          Number(data.pressure).toFixed(2);
+
+        document.getElementById("lastUpdate").textContent =
+          new Date().toLocaleTimeString();
+
+      } catch (error) {
+
+        document.getElementById("lastUpdate").textContent =
+          "Connection lost";
+
+      }
+
+    }
+
+    updateData();
+
+    setInterval(updateData, 2000);
+
+  </script>
+
+</body>
+</html>
+)rawliteral";
+
+
+void handleRoot() {
+
+  server.send(
+    200,
+    "text/html",
+    INDEX_HTML
+  );
+
+}
+
+
+void handleData() {
+
+  String json = "{";
+
+  json += "\"temperature\":" + String(temperature, 2) + ",";
+  json += "\"humidity\":" + String(humidity, 2) + ",";
+  json += "\"pressure\":" + String(pressure, 2);
+
+  json += "}";
+
+  server.send(
+    200,
+    "application/json",
+    json
+  );
+
+}
+
+
+void setupWebServer() {
+
+  server.on("/", HTTP_GET, handleRoot);
+
+  server.on("/data", HTTP_GET, handleData);
+
+  server.begin();
+
+  Serial.println("HTTP server started!");
+
+}
+
+
+void connectWiFi() {
+
+  WiFi.mode(WIFI_STA);
+
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+
+  Serial.print("Connecting to Wi-Fi");
+
+  unsigned long startAttempt = millis();
+
+  while (WiFi.status() != WL_CONNECTED &&
+         millis() - startAttempt < 20000) {
+
+    delay(500);
+    Serial.print(".");
+  }
+
+  if (WiFi.status() == WL_CONNECTED) {
+
+    Serial.println("\nWi-Fi connected!");
+
+    Serial.print("IP address: ");
+    Serial.println(WiFi.localIP());
+
+    setupWebServer();
+
+  } else {
+
+    Serial.println("\nWi-Fi connection failed!");
+
+  }
+
 }
 
