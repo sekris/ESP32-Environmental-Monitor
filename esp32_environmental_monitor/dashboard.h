@@ -180,7 +180,7 @@ Connecting...
 <div class="footer">
   Last update: <span id="lastUpdate">--</span>
   <br>
-  Historical records: <span id="recordCount">0</span>
+  Raw records / 30-second averages: <span id="recordCount">0 / 0</span>
 </div>
 
 </div>
@@ -313,7 +313,65 @@ async function updateData() {
   }
 }
 
-// Load historical CSV data
+// Load historical CSV data and plot 30-second averages
+
+const AVERAGING_INTERVAL_MS = 30000;
+
+function calculateAverages(records) {
+
+  if (records.length === 0) {
+    return [];
+  }
+
+  // Anchor the first averaging window to the first recorded sample.
+  // This avoids depending on the ESP32's millis() value being aligned
+  // to an exact 30-second boundary.
+  const firstTimestamp = records[0].timestamp;
+  const buckets = new Map();
+
+  records.forEach(record => {
+
+    const bucketIndex = Math.floor(
+      (record.timestamp - firstTimestamp) / AVERAGING_INTERVAL_MS
+    );
+
+    if (!buckets.has(bucketIndex)) {
+      buckets.set(bucketIndex, {
+        timestamp: firstTimestamp + bucketIndex * AVERAGING_INTERVAL_MS,
+        temperatureSum: 0,
+        humiditySum: 0,
+        pressureSum: 0,
+        count: 0
+      });
+    }
+
+    const bucket = buckets.get(bucketIndex);
+
+    bucket.temperatureSum += record.temperature;
+    bucket.humiditySum += record.humidity;
+    bucket.pressureSum += record.pressure;
+    bucket.count++;
+  });
+
+  return Array.from(buckets.values())
+    .sort((a, b) => a.timestamp - b.timestamp)
+    .map(bucket => ({
+      timestamp: bucket.timestamp,
+      temperature: bucket.temperatureSum / bucket.count,
+      humidity: bucket.humiditySum / bucket.count,
+      pressure: bucket.pressureSum / bucket.count,
+      samples: bucket.count
+    }));
+}
+
+function formatElapsedTime(milliseconds) {
+
+  const totalSeconds = Math.floor(milliseconds / 1000);
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+
+  return minutes + ':' + String(seconds).padStart(2, '0');
+}
 
 async function loadHistory() {
 
@@ -326,10 +384,22 @@ async function loadHistory() {
     }
 
     const csv = await response.text();
-
     const lines = csv.trim().split(/\r?\n/);
 
     if (lines.length < 2) {
+      temperatureChart.data.labels = [];
+      humidityChart.data.labels = [];
+      pressureChart.data.labels = [];
+
+      temperatureChart.data.datasets[0].data = [];
+      humidityChart.data.datasets[0].data = [];
+      pressureChart.data.datasets[0].data = [];
+
+      temperatureChart.update();
+      humidityChart.update();
+      pressureChart.update();
+
+      document.getElementById('recordCount').textContent = '0 / 0';
       return;
     }
 
@@ -359,14 +429,18 @@ async function loadHistory() {
       });
     }
 
-    // Sort records by timestamp
-
+    // Sort raw records chronologically before averaging.
     records.sort((a, b) => a.timestamp - b.timestamp);
 
-    // Use elapsed time in minutes
+    const averages = calculateAverages(records);
 
-    const labels = records.map(record =>
-      (record.timestamp / 60000).toFixed(1) + ' min'
+    // Display elapsed time from the first recorded sample.
+    const firstTimestamp = records.length > 0
+      ? records[0].timestamp
+      : 0;
+
+    const labels = averages.map(record =>
+      formatElapsedTime(record.timestamp - firstTimestamp)
     );
 
     temperatureChart.data.labels = labels;
@@ -374,20 +448,21 @@ async function loadHistory() {
     pressureChart.data.labels = labels;
 
     temperatureChart.data.datasets[0].data =
-      records.map(record => record.temperature);
+      averages.map(record => record.temperature);
 
     humidityChart.data.datasets[0].data =
-      records.map(record => record.humidity);
+      averages.map(record => record.humidity);
 
     pressureChart.data.datasets[0].data =
-      records.map(record => record.pressure);
+      averages.map(record => record.pressure);
 
     temperatureChart.update();
     humidityChart.update();
     pressureChart.update();
 
+    // Show raw CSV records and plotted 30-second averages.
     document.getElementById('recordCount').textContent =
-      records.length;
+      records.length + ' raw / ' + averages.length + ' averages';
 
   } catch(error) {
 
